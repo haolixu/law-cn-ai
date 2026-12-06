@@ -11,6 +11,15 @@ export const config = {
 }
 
 const openAiKey = process.env.OPENAI_KEY
+const openAiBaseUrl = (process.env.OPENAI_BASE_URL || 'https://api.openai.com/v1').replace(
+  /\/+$/,
+  ''
+)
+const embeddingKey = process.env.OPENAI_EMBEDDING_KEY || openAiKey
+const embeddingBaseUrl = (
+  process.env.OPENAI_EMBEDDING_BASE_URL || openAiBaseUrl
+).replace(/\/+$/, '')
+const embeddingModel = process.env.OPENAI_EMBEDDING_MODEL || 'text-embedding-ada-002'
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
 
@@ -44,7 +53,7 @@ export default async function handler(req: NextRequest) {
 
     // Moderate the content to comply with OpenAI T&C
     const sanitizedQuery = query.trim()
-    const moderationResponse = await fetch('https://api.openai.com/v1/moderations', {
+    const moderationResponse = await fetch(`${openAiBaseUrl}/moderations`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${openAiKey}`,
@@ -64,14 +73,20 @@ export default async function handler(req: NextRequest) {
       })
     }
 
-    const embeddingResponse = await fetch('https://api.openai.com/v1/embeddings', {
+    if (!embeddingKey) {
+      throw new ApplicationError(
+        'Missing environment variable OPENAI_EMBEDDING_KEY or OPENAI_KEY'
+      )
+    }
+
+    const embeddingResponse = await fetch(`${embeddingBaseUrl}/embeddings`, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${openAiKey}`,
+        Authorization: `Bearer ${embeddingKey}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'text-embedding-ada-002',
+        model: embeddingModel,
         input: sanitizedQuery.replaceAll('\n', ' '),
       }),
     })
@@ -143,7 +158,7 @@ export default async function handler(req: NextRequest) {
       stream: true,
     }
 
-    const response = await fetch('https://api.openai.com/v1/chat/completions', {
+    const response = await fetch(`${openAiBaseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${openAiKey}`,

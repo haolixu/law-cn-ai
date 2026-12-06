@@ -267,16 +267,29 @@ async function generateEmbeddings() {
   // TODO: use better CLI lib like yargs
   const args = process.argv.slice(2)
   const shouldRefresh = args.includes('--refresh')
+  const embeddingKey = process.env.OPENAI_EMBEDDING_KEY || process.env.OPENAI_KEY
+  const embeddingBaseUrl = (
+    process.env.OPENAI_EMBEDDING_BASE_URL ||
+    process.env.OPENAI_BASE_URL ||
+    'https://api.openai.com/v1'
+  ).replace(/\/+$/, '')
+  const embeddingModel = process.env.OPENAI_EMBEDDING_MODEL || 'text-embedding-ada-002'
 
   if (
     !process.env.NEXT_PUBLIC_SUPABASE_URL ||
     !process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    !process.env.OPENAI_KEY
+    !embeddingKey
   ) {
     return console.log(
-      'Environment variables NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, and OPENAI_KEY are required: skipping embeddings generation'
+      'Environment variables NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, and OPENAI_EMBEDDING_KEY (or OPENAI_KEY) are required: skipping embeddings generation'
     )
   }
+
+  const configuration = new Configuration({
+    apiKey: embeddingKey,
+    basePath: embeddingBaseUrl,
+  })
+  const openai = new OpenAIApi(configuration)
 
   const supabaseClient = createClient(
     process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -415,13 +428,8 @@ async function generateEmbeddings() {
         const input = content.replace(/\n/g, ' ')
 
         try {
-          const configuration = new Configuration({
-            apiKey: process.env.OPENAI_KEY,
-          })
-          const openai = new OpenAIApi(configuration)
-
           const embeddingResponse = await openai.createEmbedding({
-            model: 'text-embedding-ada-002',
+            model: embeddingModel,
             input,
           })
 

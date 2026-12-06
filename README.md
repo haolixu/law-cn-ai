@@ -48,7 +48,7 @@
 
 ## 部署
 
-部署此 starter 到 Vercel。Supabase 集成将自动设置所需的环境变量并配置您的[数据库概要](./supabase/migrations/20230406025118_init.sql)。您只需要设置 `OPENAI_KEY`，然后就可以开始了！
+部署此 starter 到 Vercel。Supabase 集成将自动设置所需的环境变量并配置您的[数据库概要](./supabase/migrations/20230406025118_init.sql)。设置 `OPENAI_KEY` 即可使用默认 OpenAI 配置；如需使用独立的嵌入服务，请参阅下方环境变量说明。
 
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?demo-title=Next.js%20Law%20CN%20AI&demo-description=Template%20for%20building%20your%20own%20law%20cn%20ai%20powered%20by%20Next.js%2C%20OpenAI%2C%20and%20Supabase.&demo-url=https%3A%2F%2Fsupabase.com%2Fdocs&demo-image=%2F%2Fimages.ctfassets.net%2Fe5382hct74si%2F1OntM6THNEUvlUsYy6Bjmf%2F475e39dbc84779538c8ed47c63a37e0e%2Fnextjs_openai_doc_search_og.png&project-name=Next.js%20OpenAI%20Doc%20Search%20Starter&repository-name=law-cn-ai&repository-url=https%3A%2F%2Fgithub.com%2Flvwzhen%2Flaw-cn-ai%2F&from=github&integration-ids=oac_jUduyjQgOyzev1fjrW83NYOv&env=OPENAI_KEY&envDescription=Get%20your%20OpenAI%20API%20key%3A&envLink=https%3A%2F%2Fplatform.openai.com%2Faccount%2Fapi-keys&teamCreateStatus=hidden&external-id=law-cn-ai)
 
@@ -117,6 +117,8 @@ sequenceDiagram
 
 - `cp .env.example .env`
 - 在新创建的 `.env` 文件中设置 `OPENAI_KEY`。
+- `OPENAI_BASE_URL` 用于聊天和内容审核 API，默认为 `https://api.openai.com/v1`。
+- 可选设置 `OPENAI_EMBEDDING_KEY`、`OPENAI_EMBEDDING_BASE_URL` 和 `OPENAI_EMBEDDING_MODEL`，分别配置嵌入服务的密钥、API 基础 URL 和模型。未设置嵌入密钥或 URL 时，分别回退到 `OPENAI_KEY` 和 `OPENAI_BASE_URL`；模型默认为 `text-embedding-ada-002`。构建知识库和运行时查询将使用同一组嵌入配置。
 
 ### 启动 Supabase
 
@@ -136,7 +138,7 @@ pnpm dev
 
 ## 部署
 
-仅需将此 starter 部署到 Vercel。Supabase 集成将自动设置所需的环境变量并配置您的[数据库 Schema](./supabase/migrations/20230406025118_init.sql)。您只需设置 `OPENAI_KEY` 并开始使用即可！
+仅需将此 starter 部署到 Vercel。Supabase 集成将自动设置所需的环境变量并配置您的[数据库 Schema](./supabase/migrations/20230406025118_init.sql)。设置 `OPENAI_KEY` 即可使用默认 OpenAI 配置；如需使用独立的嵌入服务，请配置 `OPENAI_EMBEDDING_KEY`、`OPENAI_EMBEDDING_BASE_URL` 和 `OPENAI_EMBEDDING_MODEL`。未设置嵌入密钥或 URL 时，将回退到聊天配置。
 
 [![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?demo-title=Next.js%20Law%20CN%20AI&demo-description=Template%20for%20building%20your%20own%20law%20cn%20ai%20powered%20by%20Next.js%2C%20OpenAI%2C%20and%20Supabase.&demo-url=https%3A%2F%2Fsupabase.com%2Fdocs&demo-image=%2F%2Fimages.ctfassets.net%2Fe5382hct74si%2F1OntM6THNEUvlUsYy6Bjmf%2F475e39dbc84779538c8ed47c63a37e0e%2Fnextjs_openai_doc_search_og.png&project-name=Next.js%20OpenAI%20Doc%20Search%20Starter&repository-name=law-cn-ai&repository-url=https%3A%2F%2Fgithub.com%2Flvwzhen%2Flaw-cn-ai%2F&from=github&integration-ids=oac_jUduyjQgOyzev1fjrW83NYOv&env=OPENAI_KEY&envDescription=Get%20your%20OpenAI%20API%20key%3A&envLink=https%3A%2F%2Fplatform.openai.com%2Faccount%2Fapi-keys&teamCreateStatus=hidden&external-id=law-cn-ai)
 
