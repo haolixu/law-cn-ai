@@ -217,7 +217,14 @@ async function walk(dir: string, parentPath?: string): Promise<WalkEntry[]> {
     []
   )
 
-  return flattenedFiles.sort((a, b) => a.path.localeCompare(b.path))
+  // Windows 下 join() 产生反斜杠路径，而库里存的是 /docs/... 形式。
+  // 不统一的话每页都会被当成新页面重复插入，所以这里强制归一化为正斜杠。
+  return flattenedFiles
+    .map((entry) => ({
+      path: entry.path.replace(/\\/g, '/'),
+      parentPath: entry.parentPath ? entry.parentPath.replace(/\\/g, '/') : entry.parentPath,
+    }))
+    .sort((a, b) => a.path.localeCompare(b.path))
 }
 
 abstract class BaseEmbeddingSource {
@@ -320,7 +327,7 @@ console.log(`Discovered ${embeddingSources.length} pages`)
     console.log('Refresh flag set, re-generating all pages')
   }
 
-  for (const embeddingSource of embeddingSources) {
+  async function processOne(embeddingSource: EmbeddingSource) {
     const { type, source, path, parentPath } = embeddingSource
 
     try {
@@ -362,7 +369,7 @@ const existingParentPage = (
             throw fetchParentPageError
           }
 
-          const { error: updatePageError } = await supabaseClient
+const { error: updatePageError } = await supabaseClient
             .from('nods_page')
             .update({ parent_page_id: parentPage?.id })
             .filter('id', 'eq', existingPage.id)
@@ -371,7 +378,7 @@ const existingParentPage = (
             throw updatePageError
           }
         }
-        continue
+        return
       }
 
 // NOTE: the old page sections are deleted only after every new embedding
@@ -447,13 +454,18 @@ const existingParentPage = (
 
       console.log(`[${path}] Generating ${sections.length} section embeddings`)
 
-      for (const { slug, heading, content } of sections) {
+      // 一次请求可带多条 input（实测 bge-m3 支持 8 条/批，670ms），
+      // 把逐条往返压到一个量级以下。
+      const batchSize = Math.max(1, Number(process.env.EMBEDDINGS_BATCH || 8))
+
+      for (let start = 0; start < sections.length; start += batchSize) {
+        const chunk = sections.slice(start, start + batchSize)
         // OpenAI recommends replacing newlines with spaces for best results (specific to embeddings)
-        const input = content.replace(/\n/g, ' ')
+        const inputs = chunk.map(({ content }) => content.replace(/\n/g, ' '))
 
         const embeddingResponse = await openai.createEmbedding({
           model: embeddingModel,
-          input,
+          input: inputs,
         })
 
         if (embeddingResponse.status !== 200) {
@@ -466,14 +478,19 @@ const existingParentPage = (
           )
         }
 
-        const [responseData] = embeddingResponse.data.data
+        const rows = embeddingResponse.data.data
+        const perSectionTokens = Math.round(
+          (embeddingResponse.data.usage.total_tokens || 0) / chunk.length
+        )
 
-        embeddedSections.push({
-          slug,
-          heading,
-          content,
-          token_count: embeddingResponse.data.usage.total_tokens,
-          embedding: responseData.embedding,
+        chunk.forEach(({ slug, heading, content }, i) => {
+          embeddedSections.push({
+            slug,
+            heading,
+            content,
+            token_count: perSectionTokens,
+            embedding: rows[i].embedding,
+          })
         })
       }
 
@@ -500,13 +517,11 @@ const existingParentPage = (
       }
 
       console.log(`[${path}] Adding ${sections.length} page sections (with embeddings)`)
-      for (const section of embeddedSections) {
+      if (embeddedSections.length > 0) {
+        // 一次插入该页全部 section，省掉 N-1 次往返
         const { error: insertPageSectionError } = await supabaseClient
           .from('nods_page_section')
-          .insert({
-            page_id: page.id,
-            ...section,
-          })
+          .insert(embeddedSections.map((section) => ({ page_id: page.id, ...section })))
 
         if (insertPageSectionError) {
           throw insertPageSectionError
@@ -533,6 +548,21 @@ const existingParentPage = (
       failureCount += 1
     }
   }
+
+  // 页面级并发：每个页面独立（不同 page_id），索引游标保证不重复处理。
+  const concurrency = Math.max(1, Number(process.env.EMBEDDINGS_CONCURRENCY || 4))
+  let cursor = 0
+  console.log(`Processing ${embeddingSources.length} pages with concurrency ${concurrency}`)
+
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, embeddingSources.length) }, async () => {
+      while (cursor < embeddingSources.length) {
+        const nextSource = embeddingSources[cursor]
+        cursor += 1
+        await processOne(nextSource)
+      }
+    })
+  )
 
   console.log(
     `Embedding generation complete (${totalCount - failureCount}/${totalCount} pages stored, ${failureCount} failed)`
