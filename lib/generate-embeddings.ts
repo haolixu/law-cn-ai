@@ -125,7 +125,9 @@ type ProcessedMdx = {
  * and splits it into sub-sections based on criteria.
  */
 function processMdxForSearch(content: string): ProcessedMdx {
-  const checksum = createHash('sha256').update(content).digest('base64')
+  // Windows 检出是 CRLF、Linux 构建机是 LF，同一篇文档会算出两个 checksum，
+  // 结果云端每次构建都把整库判成「内容变了」。哈希只对归一化后的文本负责。
+  const checksum = createHash('sha256').update(content.replace(/\r\n/g, '\n')).digest('base64')
 
   const mdxTree = fromMarkdown(content, {
     extensions: [mdxjs()],
@@ -271,6 +273,13 @@ class MarkdownEmbeddingSource extends BaseEmbeddingSource {
 type EmbeddingSource = MarkdownEmbeddingSource
 
 async function generateEmbeddings() {
+  // 构建期默认会写库。设 SKIP_EMBEDDINGS=1 时整段跳过：部署只做 next build，
+  // 一个 embedding 请求都不发（本地已索引的部分照旧可查）。
+  if (process.env.SKIP_EMBEDDINGS === '1') {
+    console.log('SKIP_EMBEDDINGS=1, skipping embedding generation')
+    return
+  }
+
   // TODO: use better CLI lib like yargs
   const args = process.argv.slice(2)
   const shouldRefresh = args.includes('--refresh')
