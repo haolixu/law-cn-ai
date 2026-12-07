@@ -62,17 +62,27 @@ export default async function handler(req: NextRequest) {
     }
 
 const tEmbedding = Date.now()
-    const embeddingResponse = await fetch(`${embeddingBaseUrl}/embeddings`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${embeddingKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: embeddingModel,
-        input: sanitizedQuery.replaceAll('\n', ' '),
-      }),
-    })
+    let embeddingResponse: Response
+    try {
+      embeddingResponse = await fetch(`${embeddingBaseUrl}/embeddings`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${embeddingKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: embeddingModel,
+          input: sanitizedQuery.replaceAll('\n', ' '),
+        }),
+        signal: AbortSignal.timeout(8000),
+      })
+    } catch (err) {
+      const e = err as Error
+      console.error(
+        `[vector-search] embedding fetch failed after ${Date.now() - tEmbedding}ms: ${e.name} ${e.message}`
+      )
+      throw new ApplicationError('Embedding request failed', { name: e.name, message: e.message })
+    }
 
     if (embeddingResponse.status !== 200) {
       throw new ApplicationError('Failed to create embedding for question', {
@@ -150,14 +160,24 @@ const tMatch = Date.now()
     }
 
 const tChat = Date.now()
-    const response = await fetch(`${openAiBaseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${openAiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(completionOptions),
-    })
+    let response: Response
+    try {
+      response = await fetch(`${openAiBaseUrl}/chat/completions`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${openAiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(completionOptions),
+        signal: AbortSignal.timeout(12000),
+      })
+    } catch (err) {
+      const e = err as Error
+      console.error(
+        `[vector-search] completion fetch failed after ${Date.now() - tChat}ms: ${e.name} ${e.message}`
+      )
+      throw new ApplicationError('Completion request failed', { name: e.name, message: e.message })
+    }
 
     if (!response.ok) {
       const error = await response.json()
