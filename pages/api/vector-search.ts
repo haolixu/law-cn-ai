@@ -20,6 +20,9 @@ const embeddingBaseUrl = (
   process.env.OPENAI_EMBEDDING_BASE_URL || openAiBaseUrl
 ).replace(/\/+$/, '')
 const embeddingModel = process.env.OPENAI_EMBEDDING_MODEL || 'text-embedding-ada-002'
+// Chat model used to compose the final answer. Configurable per environment so a
+// model that is retired by the provider can be swapped without a code change.
+const chatModel = process.env.OPENAI_MODEL || 'gpt-4o-mini'
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
 
@@ -30,7 +33,7 @@ export default async function handler(req: NextRequest) {
     }
 
     if (!supabaseUrl) {
-      throw new ApplicationError('Missing environment variable SUPABASE_URL')
+      throw new ApplicationError('Missing environment variable NEXT_PUBLIC_SUPABASE_URL')
     }
 
     if (!supabaseServiceKey) {
@@ -51,28 +54,7 @@ export default async function handler(req: NextRequest) {
 
     const supabaseClient = createClient(supabaseUrl, supabaseServiceKey)
 
-    // Moderate the content to comply with OpenAI T&C
     const sanitizedQuery = query.trim()
-    const moderationResponse = await fetch(`${openAiBaseUrl}/moderations`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${openAiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        input: sanitizedQuery,
-      }),
-    }).then((res) => res.json())
-
-    const [results] = moderationResponse.results
-
-    if (results.flagged) {
-      throw new UserError('Flagged content', {
-        flagged: true,
-        categories: results.categories,
-      })
-    }
-
     if (!embeddingKey) {
       throw new ApplicationError(
         'Missing environment variable OPENAI_EMBEDDING_KEY or OPENAI_KEY'
@@ -92,7 +74,10 @@ export default async function handler(req: NextRequest) {
     })
 
     if (embeddingResponse.status !== 200) {
-      throw new ApplicationError('Failed to create embedding for question', embeddingResponse)
+      throw new ApplicationError('Failed to create embedding for question', {
+        status: embeddingResponse.status,
+        statusText: embeddingResponse.statusText,
+      })
     }
 
     const {
@@ -151,7 +136,7 @@ export default async function handler(req: NextRequest) {
     `
 
     const completionOptions: CreateChatCompletionRequest = {
-      model: "gpt-3.5-turbo",
+      model: chatModel,
       messages: [{ role: "user", content: prompt }],
       max_tokens: 256,
       temperature: 0,

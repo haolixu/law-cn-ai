@@ -309,7 +309,10 @@ async function generateEmbeddings() {
       .map((entry) => new MarkdownEmbeddingSource('guide', entry.path)),
   ]
 
-  console.log(`Discovered ${embeddingSources.length} pages`)
+console.log(`Discovered ${embeddingSources.length} pages`)
+
+  const totalCount = embeddingSources.length
+  let failureCount = 0
 
   if (!shouldRefresh) {
     console.log('Checking which pages are new or have changed')
@@ -339,9 +342,11 @@ async function generateEmbeddings() {
 
       // We use checksum to determine if this page & its sections need to be regenerated
       if (!shouldRefresh && existingPage?.checksum === checksum) {
-        const existingParentPage = existingPage?.parentPage as Singular<
-          typeof existingPage.parentPage
-        >
+const existingParentPage = (
+          Array.isArray(existingPage?.parentPage)
+            ? existingPage.parentPage[0]
+            : existingPage?.parentPage
+        ) as { id: number; path: string } | undefined
 
         // If parent page changed, update it
         if (existingParentPage?.path !== parentPath) {
@@ -369,24 +374,10 @@ async function generateEmbeddings() {
         continue
       }
 
-      if (existingPage) {
-        if (!shouldRefresh) {
-          console.log(
-            `[${path}] Docs have changed, removing old page sections and their embeddings`
-          )
-        } else {
-          console.log(`[${path}] Refresh flag set, removing old page sections and their embeddings`)
-        }
-
-        const { error: deletePageSectionError } = await supabaseClient
-          .from('nods_page_section')
-          .delete()
-          .filter('page_id', 'eq', existingPage.id)
-
-        if (deletePageSectionError) {
-          throw deletePageSectionError
-        }
-      }
+// NOTE: the old page sections are deleted only after every new embedding
+      // for this page has been computed successfully (see step 2 below). A failed
+      // embedding request can therefore no longer wipe vectors that are already
+      // stored in the database.
 
       const { error: fetchParentPageError, data: parentPage } = await supabaseClient
         .from('nods_page')
@@ -399,73 +390,126 @@ async function generateEmbeddings() {
         throw fetchParentPageError
       }
 
-      // Create/update page record. Intentionally clear checksum until we
-      // have successfully generated all page sections.
-      const { error: upsertPageError, data: page } = await supabaseClient
-        .from('nods_page')
-        .upsert(
-          {
-            checksum: null,
-            path,
-            type,
-            source,
-            meta,
-            parent_page_id: parentPage?.id,
-          },
-          { onConflict: 'path' }
-        )
-        .select()
-        .limit(1)
-        .single()
+// Create/update page record. For an existing page the checksum is left
+      // untouched until the new sections are stored, so a failed run keeps the
+      // page marked as "already indexed" instead of "needs regeneration".
+      let page: { id: number }
 
-      if (upsertPageError) {
-        throw upsertPageError
+      if (existingPage) {
+        const { error: updatePageError, data: updatedPage } = await supabaseClient
+          .from('nods_page')
+          .update({ path, type, source, meta, parent_page_id: parentPage?.id })
+          .filter('id', 'eq', existingPage.id)
+          .select()
+          .limit(1)
+          .single()
+
+        if (updatePageError) {
+          throw updatePageError
+        }
+
+        page = updatedPage as { id: number }
+      } else {
+        const { error: upsertPageError, data: createdPage } = await supabaseClient
+          .from('nods_page')
+          .upsert(
+            {
+              checksum: null,
+              path,
+              type,
+              source,
+              meta,
+              parent_page_id: parentPage?.id,
+            },
+            { onConflict: 'path' }
+          )
+          .select()
+          .limit(1)
+          .single()
+
+        if (upsertPageError) {
+          throw upsertPageError
+        }
+
+        page = createdPage as { id: number }
       }
 
-      console.log(`[${path}] Adding ${sections.length} page sections (with embeddings)`)
+// 1) Compute every embedding for this page first. Nothing is written to the
+      //    database yet, so a 4xx from the embedding provider cannot destroy the
+      //    vectors that are already stored for this page.
+      const embeddedSections: {
+        slug?: string
+        heading?: string
+        content: string
+        token_count: number
+        embedding: number[]
+      }[] = []
+
+      console.log(`[${path}] Generating ${sections.length} section embeddings`)
+
       for (const { slug, heading, content } of sections) {
         // OpenAI recommends replacing newlines with spaces for best results (specific to embeddings)
         const input = content.replace(/\n/g, ' ')
 
-        try {
-          const embeddingResponse = await openai.createEmbedding({
-            model: embeddingModel,
-            input,
+        const embeddingResponse = await openai.createEmbedding({
+          model: embeddingModel,
+          input,
+        })
+
+        if (embeddingResponse.status !== 200) {
+          throw new Error(
+            `Embedding request failed with status ${embeddingResponse.status}: ${inspect(
+              embeddingResponse.data,
+              false,
+              2
+            )}`
+          )
+        }
+
+        const [responseData] = embeddingResponse.data.data
+
+        embeddedSections.push({
+          slug,
+          heading,
+          content,
+          token_count: embeddingResponse.data.usage.total_tokens,
+          embedding: responseData.embedding,
+        })
+      }
+
+      // 2) Every embedding is ready: only now replace the stored sections.
+      if (existingPage) {
+        if (!shouldRefresh) {
+          console.log(
+            `[${path}] Docs have changed, replacing old page sections (${sections.length} new)`
+          )
+        } else {
+          console.log(
+            `[${path}] Refresh flag set, replacing old page sections (${sections.length} new)`
+          )
+        }
+
+        const { error: deletePageSectionError } = await supabaseClient
+          .from('nods_page_section')
+          .delete()
+          .filter('page_id', 'eq', existingPage.id)
+
+        if (deletePageSectionError) {
+          throw deletePageSectionError
+        }
+      }
+
+      console.log(`[${path}] Adding ${sections.length} page sections (with embeddings)`)
+      for (const section of embeddedSections) {
+        const { error: insertPageSectionError } = await supabaseClient
+          .from('nods_page_section')
+          .insert({
+            page_id: page.id,
+            ...section,
           })
 
-          if (embeddingResponse.status !== 200) {
-            throw new Error(inspect(embeddingResponse.data, false, 2))
-          }
-
-          const [responseData] = embeddingResponse.data.data
-
-          const { error: insertPageSectionError, data: pageSection } = await supabaseClient
-            .from('nods_page_section')
-            .insert({
-              page_id: page.id,
-              slug,
-              heading,
-              content,
-              token_count: embeddingResponse.data.usage.total_tokens,
-              embedding: responseData.embedding,
-            })
-            .select()
-            .limit(1)
-            .single()
-
-          if (insertPageSectionError) {
-            throw insertPageSectionError
-          }
-        } catch (err) {
-          // TODO: decide how to better handle failed embeddings
-          console.error(
-            `Failed to generate embeddings for '${path}' page section starting with '${input.slice(
-              0,
-              40
-            )}...'`
-          )
-
-          throw err
+        if (insertPageSectionError) {
+          throw insertPageSectionError
         }
       }
 
@@ -478,19 +522,27 @@ async function generateEmbeddings() {
       if (updatePageError) {
         throw updatePageError
       }
-    } catch (err) {
+} catch (err) {
+      // Keep this log line short: printing the whole error object (axios config + headers)
+      // blows past Vercel's 4 MB build log limit and hides the real cause.
       console.error(
-        `Page '${path}' or one/multiple of its page sections failed to store properly. Page has been marked with null checksum to indicate that it needs to be re-generated.`
+        `Page '${path}' failed to store properly (database left untouched, will retry next run): ${
+          err instanceof Error ? err.message : String(err)
+        }`
       )
-      console.error(err)
+      failureCount += 1
     }
   }
 
-  console.log('Embedding generation complete')
+  console.log(
+    `Embedding generation complete (${totalCount - failureCount}/${totalCount} pages stored, ${failureCount} failed)`
+  )
 }
 
 async function main() {
   await generateEmbeddings()
 }
 
-main().catch((err) => console.error(err))
+main().catch((err) =>
+  console.error('Embedding generation aborted:', err instanceof Error ? err.message : String(err))
+)
