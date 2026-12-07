@@ -61,6 +61,7 @@ export default async function handler(req: NextRequest) {
       )
     }
 
+const tEmbedding = Date.now()
     const embeddingResponse = await fetch(`${embeddingBaseUrl}/embeddings`, {
       method: 'POST',
       headers: {
@@ -83,7 +84,9 @@ export default async function handler(req: NextRequest) {
     const {
       data: [{ embedding }],
     } = await embeddingResponse.json()
+    console.log(`[vector-search] embedding ${Date.now() - tEmbedding}ms dim=${embedding.length}`)
 
+const tMatch = Date.now()
     const { error: matchError, data: pageSections } = await supabaseClient.rpc(
       'match_page_sections',
       {
@@ -97,6 +100,9 @@ export default async function handler(req: NextRequest) {
     if (matchError) {
       throw new ApplicationError('Failed to match page sections', matchError)
     }
+    console.log(
+      `[vector-search] match ${Date.now() - tMatch}ms sections=${pageSections?.length ?? 0}`
+    )
 
     const tokenizer = new GPT3Tokenizer({ type: 'gpt3' })
     let tokenCount = 0
@@ -143,6 +149,7 @@ export default async function handler(req: NextRequest) {
       stream: true,
     }
 
+const tChat = Date.now()
     const response = await fetch(`${openAiBaseUrl}/chat/completions`, {
       method: 'POST',
       headers: {
@@ -156,6 +163,7 @@ export default async function handler(req: NextRequest) {
       const error = await response.json()
       throw new ApplicationError('Failed to generate completion', error)
     }
+    console.log(`[vector-search] completion-head ${Date.now() - tChat}ms model=${chatModel}`)
 
     // Proxy the streamed SSE response from OpenAI
     return new Response(response.body, {
